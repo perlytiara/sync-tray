@@ -21,6 +21,10 @@ struct ProfileListView: View {
 
             // Profile list
             List(selection: $selection) {
+                Section("Cloud") {
+                    Label("Accounts & Subscriptions", systemImage: "cloud")
+                        .padding(.vertical, 5).tag(SidebarSelection.cloud)
+                }
                 Section("Library") {
                     ForEach(profileStore.profiles.filter(\.isMountMode)) { profile in
                         Label(profile.name.isEmpty ? "My Drive" : profile.name, systemImage: "externaldrive.badge.icloud")

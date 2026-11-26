@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 enum SidebarSelection: Hashable {
     case profile(UUID)
     case drive(UUID)
+    case cloud
     case archives
     case appSettings
 }
@@ -40,6 +41,8 @@ struct SettingsView: View {
                 if let profile = syncManager.profileStore.profile(for: id), profile.isMountMode {
                     DriveWorkspace(profile: profile).id(id)
                 } else { noSelectionPlaceholder }
+            case .cloud:
+                CloudOverviewView()
             case .archives:
                 ArchiveWorkspace()
             case .appSettings:
@@ -56,18 +59,15 @@ struct SettingsView: View {
                 selection = .profile(pendingId)
                 AppDelegate.pendingProfileSelection = nil
             } else if selection == nil {
-                // Select first profile if none selected
-                if let drive = syncManager.profileStore.profiles.first(where: { $0.isMountMode }) {
-                    selection = .drive(drive.id)
-                } else if ArchiveMonitor.installed {
-                    selection = .archives
-                } else if let firstId = syncManager.profileStore.profiles.first?.id {
-                    selection = .profile(firstId)
-                }
+                // Accounts & Subscriptions is Cloud's home page.
+                selection = .cloud
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .openDriveWorkspace)) { _ in
             if let drive = syncManager.profileStore.profiles.first(where: { $0.isMountMode }) { selection = .drive(drive.id) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .openCloudOverview)) { _ in
+            selection = .cloud
         }
         .onReceive(NotificationCenter.default.publisher(for: .selectAppSettings)) { _ in
             selection = .appSettings

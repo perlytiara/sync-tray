@@ -254,7 +254,7 @@ class FinderSyncExtension: FIFinderSync {
     // MARK: - FIFinderSync: Contextual Menu
 
     override var toolbarItemName: String {
-        return "SyncTray Offline"
+        return "Cloud Offline"
     }
 
     override var toolbarItemToolTip: String {
@@ -262,7 +262,7 @@ class FinderSyncExtension: FIFinderSync {
     }
 
     override var toolbarItemImage: NSImage {
-        return NSImage(systemSymbolName: "icloud.and.arrow.down", accessibilityDescription: "SyncTray Offline") ?? NSImage()
+        return NSImage(systemSymbolName: "icloud.and.arrow.down", accessibilityDescription: "Cloud Offline") ?? NSImage()
     }
 
     override func menu(for menuKind: FIMenuKind) -> NSMenu {
@@ -287,12 +287,12 @@ class FinderSyncExtension: FIFinderSync {
         // the top-level Finder menu. A single "Available Offline" toggle carries a
         // checkmark when the folder is kept on this Mac — the Google-Drive pattern
         // (checked = offline-ready, unchecked = streams online-only).
-        let parentItem = NSMenuItem(title: "SyncTray", action: nil, keyEquivalent: "")
+        let parentItem = NSMenuItem(title: "Cloud", action: nil, keyEquivalent: "")
         // Explicitly tinted for the current system appearance — a template image
         // would render dark in dark mode here (see `adaptiveSymbol`).
-        parentItem.image = adaptiveSymbol("externaldrive.badge.icloud", accessibilityDescription: "SyncTray")
+        parentItem.image = adaptiveSymbol("externaldrive.badge.icloud", accessibilityDescription: "Cloud")
 
-        let submenu = NSMenu(title: "SyncTray")
+        let submenu = NSMenu(title: "Cloud")
         let offlineItem = NSMenuItem(
             title: "Available Offline",
             action: #selector(toggleOfflineSelected(_:)),

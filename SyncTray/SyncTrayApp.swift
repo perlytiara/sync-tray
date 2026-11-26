@@ -117,19 +117,19 @@ struct MenuBarIcon: View {
     static func voiceOverLabel(for state: SyncState, progress: Double?) -> String {
         switch state {
         case .syncing:
-            guard let progress, progress.isFinite else { return "SyncTray, syncing" }
+            guard let progress, progress.isFinite else { return "Cloud, syncing" }
             let percent = Int(min(max(progress, 0), 100).rounded())
-            return "SyncTray, syncing \(percent) percent"
+            return "Cloud, syncing \(percent) percent"
         case .idle:
-            return "SyncTray, up to date"
+            return "Cloud, up to date"
         case .paused:
-            return "SyncTray, paused"
+            return "Cloud, paused"
         case .error:
-            return "SyncTray, sync error"
+            return "Cloud, sync error"
         case .driveNotMounted:
-            return "SyncTray, drive not connected"
+            return "Cloud, drive not connected"
         case .notConfigured:
-            return "SyncTray, setup required"
+            return "Cloud, setup required"
         }
     }
 }
@@ -401,7 +401,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNoti
         let hostingController = NSHostingController(rootView: settingsView)
 
         let window = NSWindow(contentViewController: hostingController)
-        window.title = "SyncTray"
+        window.title = "Cloud"
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
         window.setContentSize(NSSize(width: 1050, height: 730))
         window.minSize = NSSize(width: 830, height: 540)
@@ -512,5 +512,6 @@ extension Notification.Name {
     /// Show the app-wide Settings page (e.g. from an error banner that needs a setting there).
     static let selectAppSettings = Notification.Name("selectAppSettings")
     static let openDriveWorkspace = Notification.Name("openDriveWorkspace")
+    static let openCloudOverview = Notification.Name("openCloudOverview")
     static let openSettingsWindow = Notification.Name("openSettingsWindow")
 }

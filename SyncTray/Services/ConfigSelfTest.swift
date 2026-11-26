@@ -12733,15 +12733,15 @@ enum ConfigSelfTest {
 
         // VoiceOver.
         let labels: [(SyncState, Double?, String)] = [
-            (.syncing, 41.6, "SyncTray, syncing 42 percent"),
-            (.syncing, 140, "SyncTray, syncing 100 percent"),
-            (.syncing, nil, "SyncTray, syncing"),
-            (.syncing, Double.nan, "SyncTray, syncing"),
-            (.idle, nil, "SyncTray, up to date"),
-            (.paused, nil, "SyncTray, paused"),
-            (.error("rclone exited 1"), nil, "SyncTray, sync error"),
-            (.driveNotMounted, nil, "SyncTray, drive not connected"),
-            (.notConfigured, nil, "SyncTray, setup required"),
+            (.syncing, 41.6, "Cloud, syncing 42 percent"),
+            (.syncing, 140, "Cloud, syncing 100 percent"),
+            (.syncing, nil, "Cloud, syncing"),
+            (.syncing, Double.nan, "Cloud, syncing"),
+            (.idle, nil, "Cloud, up to date"),
+            (.paused, nil, "Cloud, paused"),
+            (.error("rclone exited 1"), nil, "Cloud, sync error"),
+            (.driveNotMounted, nil, "Cloud, drive not connected"),
+            (.notConfigured, nil, "Cloud, setup required"),
         ]
         for (state, progress, expected) in labels {
             let label = MenuBarIcon.voiceOverLabel(for: state, progress: progress)

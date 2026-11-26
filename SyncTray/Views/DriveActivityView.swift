@@ -15,7 +15,7 @@ struct DriveActivityView: View {
                 ProgressView().controlSize(.small)
             } else if activity.stats == nil || activity.volume == nil {
                 WorkspaceMessage(icon: "antenna.radiowaves.left.and.right.slash", title: "Activity unavailable",
-                                 detail: "SyncTray could not read the mount’s current transfer counters.")
+                                 detail: "Cloud could not read the mount’s current transfer counters.")
             } else if activity.active.isEmpty {
                 WorkspaceMessage(icon: cacheOnly ? "internaldrive" : "waveform.path",
                                  title: cacheOnly ? "Working from the local cache" :

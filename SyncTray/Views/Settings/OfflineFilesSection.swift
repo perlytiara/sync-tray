@@ -186,7 +186,7 @@ struct OfflineFilesSection: View {
                     .font(.subheadline.weight(.semibold))
             }
             Text("To right-click folders in Finder and mark them Available Offline, turn on the "
-                + "“SyncTray Offline” extension under System Settings → General → Login Items & "
+                + "“Cloud Offline” extension under System Settings → General → Login Items & "
                 + "Extensions → Extensions. After enabling it, reopen your Finder windows "
                 + "(or restart Finder) so the menu appears.")
                 .font(.caption)

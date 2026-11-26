@@ -1157,7 +1157,7 @@ struct ProfileDetailView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Mount automatically on startup")
                                 .font(.subheadline)
-                            Text("Mount this stream when SyncTray launches (and at login). Turn off to mount only when you click Mount.")
+                            Text("Mount this stream when Cloud launches (and at login). Turn off to mount only when you click Mount.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -4191,9 +4191,9 @@ struct ProfileDetailView: View {
                     + "holds your files. Exclude it from this profile to finish syncing."
             } else {
                 text = canExclude
-                    ? "Its permissions don't let SyncTray access it. Exclude it from this profile to finish syncing, "
+                    ? "Its permissions don't let Cloud access it. Exclude it from this profile to finish syncing, "
                         + "or give yourself Read & Write access in Finder › Get Info › Sharing & Permissions."
-                    : "Its permissions don't let SyncTray access it. Give yourself Read & Write access in Finder › Get Info › "
+                    : "Its permissions don't let Cloud access it. Give yourself Read & Write access in Finder › Get Info › "
                         + "Sharing & Permissions, then sync again."
             }
         }
@@ -4851,7 +4851,7 @@ private struct StagedSyncExcludePatternsModifier: ViewModifier {
                     pendingStopAndApplyProfile = nil
                 }
             } message: {
-                Text("The running sync still uses the old \"Don't Sync\" rules. SyncTray stops it "
+                Text("The running sync still uses the old \"Don't Sync\" rules. Cloud stops it "
                     + "(it finishes the files it's transferring first, which can take up to about a "
                     + "minute and a half), saves the changes, then starts a new sync.")
             }

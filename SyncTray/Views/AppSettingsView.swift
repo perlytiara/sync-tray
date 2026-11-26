@@ -111,7 +111,7 @@ struct AppSettingsView: View {
         )) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Launch at Login")
-                Text("Automatically start SyncTray when you log in")
+                Text("Automatically start Cloud when you log in")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

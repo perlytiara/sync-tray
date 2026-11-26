@@ -23,6 +23,13 @@ struct MenuBarView: View {
             Divider()
                 .padding(.horizontal, 8)
 
+            CloudMenuSection()
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+
+            Divider()
+                .padding(.horizontal, 8)
+
             RecentChangesView()
                 .padding(.vertical, 8)
 
@@ -339,6 +346,22 @@ struct MenuBarView: View {
             Divider()
                 .padding(.vertical, 4)
 
+            Button(action: {
+                openSettingsWindow()
+                DispatchQueue.main.async { NotificationCenter.default.post(name: .openCloudOverview, object: nil) }
+            }) {
+                HStack {
+                    Image(systemName: "cloud")
+                    Text("Accounts & Subscriptions...")
+                    Spacer()
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+
             // Settings button
             Button(action: { openSettingsWindow() }) {
                 HStack {
@@ -375,7 +398,7 @@ struct MenuBarView: View {
             Button(action: { NSApplication.shared.terminate(nil) }) {
                 HStack {
                     Image(systemName: "power")
-                    Text("Quit SyncTray")
+                    Text("Quit Cloud")
                     Spacer()
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
