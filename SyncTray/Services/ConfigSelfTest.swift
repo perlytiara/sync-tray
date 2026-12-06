@@ -224,6 +224,7 @@ enum ConfigSelfTest {
             testReportSheetCancelStopsSend,
             testMenuBarIconAppearance,
             testMenuBarIconRendering,
+            testStorageOverview,
         ]
 
         for check in checks {
@@ -12781,6 +12782,101 @@ enum ConfigSelfTest {
         if a == b { return true }
         guard let x = menuBarRGBA(a), let y = menuBarRGBA(b) else { return false }
         return zip(x, y).allSatisfy { abs($0 - $1) <= 1 }
+    }
+
+    // MARK: - AC-CS1 — the storage overview's figures
+
+    /// The pure pieces behind the Storage card (Settings home page and menu bar): which
+    /// mounts count as disks (never the Drive mount itself, which could hang), the
+    /// `brctl quota` parse, the iCloud plan math, how a remote's bar is filled, when a
+    /// figure is stale, and the snapshot that lets the view open with the last numbers.
+    private static func testStorageOverview() -> Bool {
+        let name = "AC-CS1", slug = "storage-overview"
+        func m(_ path: String, _ type: String, local: Bool = true, ro: Bool = false, browse: Bool = true, root: Bool = false) -> MountFacts {
+            MountFacts(path: path, fsType: type, isLocal: local, isReadOnly: ro, isBrowsable: browse, isRootFS: root)
+        }
+        let table = [
+            m("/", "apfs", ro: true, root: true),                  // the sealed system snapshot is read-only
+            m("/dev", "devfs", browse: false),
+            m("/System/Volumes/Data", "apfs", browse: false),
+            m("/System/Volumes/Data/home", "autofs", local: false, browse: false),
+            m("/Volumes/METAL-BACKUP", "apfs"),
+            m("/Volumes/Recovery", "apfs", browse: false),
+            m("/Users/me/Google Drive/My Drive", "macfuse", local: false),
+            m("/Volumes/Installer", "hfs", ro: true),               // a mounted disk image
+            m("/Volumes/NAS", "smbfs", local: false),
+            m("/Volumes/USB", "exfat"),
+        ]
+        let paths = StorageProbe.storageMountPaths(table)
+        guard paths == ["/", "/Volumes/METAL-BACKUP", "/Volumes/USB"] else {
+            return report(name, slug, false, "(disk paths \(paths))")
+        }
+
+        guard StorageProbe.parseICloudQuota("1444758188137 bytes of quota remaining in personal account\n") == 1_444_758_188_137,
+              StorageProbe.parseICloudQuota("0 bytes of quota remaining in personal account") == 0,
+              StorageProbe.parseICloudQuota("brctl: No such operation") == nil,
+              StorageProbe.parseICloudQuota("") == nil else {
+            return report(name, slug, false, "(brctl quota parse)")
+        }
+        guard StorageProbe.failureText(exitCode: 1, stdout: "", stderr: "\n  Failed to create file system  \nmore") == "exit code 1: Failed to create file system",
+              StorageProbe.failureText(exitCode: 15, stdout: "", stderr: "") == "timed out",
+              StorageProbe.failureText(exitCode: 2, stdout: "only stdout", stderr: "") == "exit code 2: only stdout" else {
+            return report(name, slug, false, "(failure text)")
+        }
+
+        guard ICloudPlan.used(planBytes: ICloudPlan.tb2.rawValue, free: 1_444_758_188_137) == 555_241_811_863,
+              ICloudPlan.used(planBytes: 0, free: 5) == nil,
+              ICloudPlan.used(planBytes: ICloudPlan.gb200.rawValue, free: 1_444_758_188_137) == nil else {
+            return report(name, slug, false, "(iCloud plan math)")
+        }
+
+        // The bar shows the quota minus what's free (Gmail and Photos included), not just Drive files.
+        guard let drive = StorageProbe.parseAbout(#"{"total":5497558138880,"used":3760580873130,"trashed":22476001753,"other":606964752308,"free":1130012513442}"#),
+              drive.consumed == 4_367_545_625_438, let fraction = drive.fraction, abs(fraction - 0.79445) < 0.001,
+              drive.other == 606_964_752_308,
+              StorageProbe.parseAbout(#"{"used":10}"#)?.used == 10,
+              StorageProbe.parseAbout(#"{"used":10}"#)?.fraction == nil,
+              StorageProbe.parseAbout("not json") == nil,
+              StorageProbe.parseAbout("{}") == nil else {
+            return report(name, slug, false, "(rclone about parse/fraction)")
+        }
+
+        let now = Date()
+        guard StorageProbe.isStale(checkedAt: nil, now: now),
+              !StorageProbe.isStale(checkedAt: now.addingTimeInterval(-30), now: now),
+              StorageProbe.isStale(checkedAt: now.addingTimeInterval(-61), now: now),
+              StorageProbe.isStale(checkedAt: now.addingTimeInterval(-5), now: now, force: true),
+              StorageProbe.isStale(checkedAt: now.addingTimeInterval(30), now: now) else {
+            return report(name, slug, false, "(staleness)")
+        }
+
+        let disk = DiskSpace(id: "/", name: "Macintosh HD", isRoot: true, isInternal: true,
+                             total: 994_662_584_320, available: 257_400_000_000, freeNow: 248_500_000_000)
+        guard disk.used == 737_262_584_320, disk.purgeable == 8_900_000_000, disk.title == "This Mac" else {
+            return report(name, slug, false, "(disk figures)")
+        }
+
+        var cache = StorageSnapshotCache()
+        cache.disks = [disk]
+        cache.iCloud = ICloudSpace(free: 42)
+        cache.remotes = ["rclone:x": drive]
+        cache.remotesCheckedAt = ["rclone:x": Date(timeIntervalSince1970: 1_800_000_000)]
+        cache.accounts = [CloudAccount(id: "rclone:x", name: "Google Drive", detail: "rclone remote “x”", symbol: "cloud",
+                                       source: .rclone, remote: "x", folder: nil, type: "drive")]
+        let suite = "synctray.selftest.storage"
+        guard let defaults = UserDefaults(suiteName: suite) else { return report(name, slug, false, "(no defaults suite)") }
+        defaults.removePersistentDomain(forName: suite)
+        cache.save(defaults)
+        let loaded = StorageSnapshotCache.load(defaults)
+        defaults.removePersistentDomain(forName: suite)
+        guard loaded == cache else { return report(name, slug, false, "(snapshot cache round-trip)") }
+
+        // Live: the startup disk is always listed first, and the Drive mount never is.
+        let live = StorageProbe.localDisks()
+        guard live.first?.isRoot == true, !live.contains(where: { $0.id.contains("Google Drive") }) else {
+            return report(name, slug, false, "(live disks \(live.map(\.id)))")
+        }
+        return report(name, slug, true)
     }
 
     /// Draws the 14-pt ring into a 14×14 bitmap and returns two pixels: one on the arc

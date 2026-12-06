@@ -22,6 +22,7 @@
 		A11111110000000000000006 /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000006 /* NotificationService.swift */; };
 		A11111110000000000000007 /* SyncManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000007 /* SyncManager.swift */; };
 		A11111110000000000000008 /* MenuBarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000008 /* MenuBarView.swift */; };
+		C10UD0000000000000000004 /* StorageOverview.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10UD0000000000000000003 /* StorageOverview.swift */; };
 		C10UD0000000000000000002 /* CloudAccountsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10UD0000000000000000001 /* CloudAccountsView.swift */; };
 		A11111110000000000000009 /* StatusHeaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000009 /* StatusHeaderView.swift */; };
 		A1111111000000000000000A /* RecentChangesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000000A /* RecentChangesView.swift */; };
@@ -124,6 +125,7 @@
 		A10000000000000000000005 /* LogParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogParser.swift; sourceTree = "<group>"; };
 		A10000000000000000000006 /* NotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationService.swift; sourceTree = "<group>"; };
 		A10000000000000000000007 /* SyncManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncManager.swift; sourceTree = "<group>"; };
+		C10UD0000000000000000003 /* StorageOverview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StorageOverview.swift; sourceTree = "<group>"; };
 		C10UD0000000000000000001 /* CloudAccountsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudAccountsView.swift; sourceTree = "<group>"; };
 		A10000000000000000000008 /* MenuBarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarView.swift; sourceTree = "<group>"; };
 		A10000000000000000000009 /* StatusHeaderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatusHeaderView.swift; sourceTree = "<group>"; };
@@ -299,6 +301,7 @@
 				532A120C93CFCEE102D10EE1 /* LegacyOfflineLink.swift */,
 				AE35199A9337B234D7074DB5 /* OverlaySyncService.swift */,
 				D1A6E0A1B2C3D4E5F6A70001 /* DiagnosticReport.swift */,
+				C10UD0000000000000000003 /* StorageOverview.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -521,6 +524,7 @@
 				A11111110000000000000011 /* SyncSetupService.swift in Sources */,
 				A11111110000000000000008 /* MenuBarView.swift in Sources */,
 				C10UD0000000000000000002 /* CloudAccountsView.swift in Sources */,
+				C10UD0000000000000000004 /* StorageOverview.swift in Sources */,
 				A11111110000000000000009 /* StatusHeaderView.swift in Sources */,
 				A1111111000000000000000A /* RecentChangesView.swift in Sources */,
 				DD001450BD5F4E02A2D16FFA /* DriveWorkspace.swift in Sources */,
