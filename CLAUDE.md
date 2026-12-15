@@ -960,7 +960,7 @@ Covered by `ConfigSelfTest` AC-EC1–AC-EC6 (AC-EC4 drives real rclone against a
 | `SyncManager.swift` | Central orchestrator - manages all profile states, log watchers, directory watchers |
 | `ProfileStore.swift` | File-backed, file-authoritative profile persistence — reads/writes per-profile `{shortId}.profile.json` files (see "File-Backed Configuration" below); dual-writes the legacy `syncProfiles` UserDefaults blob write-only |
 | `SyncSetupService.swift` | Generates sync scripts, launchd plists, manages agent install/uninstall |
-| `LogWatcher.swift` | FSEvents + polling hybrid file watcher for rclone log files |
+| `LogWatcher.swift` | FSEvents + polling hybrid file watcher for rclone log files; `LogRotation`, the in-place cap on Stream profiles' logs (see "Log files" under Debugging) |
 | `LogParser.swift` | Parses plain text and JSON log lines into typed `ParsedLogEvent` |
 | `DirectoryWatcher.swift` | FSEvents-based directory monitoring with debouncing |
 | `ConfigFileWatcher.swift` | FSEvents watcher on `~/.config/synctray` for external profile/settings edits; self-write suppression via `ConfigSelfWriteRegistry` |
@@ -1410,7 +1410,7 @@ Covered by `ConfigSelfTest` AC-CLI4 and AC-SEC3.
 | `synctray offline status [name\|shortId] [--json]` | Offline-readiness of a Stream profile before flipping Cache Only: per profile, `mounted=`, and (when mounted) `missing_files=`/`missing_bytes=` (not yet fully cached), `cached_files=`/`cached_bytes=` (already offline), and `ready=<bool>` (every non-excluded file cached). Scope is the profile's `pinnedDirectories`, or the whole mount when none are pinned. A down mount reports `mounted=false ready=unknown` (the tree can't be walked). Counts come from the pure, mount-free `VFSCacheService.estimateWarmWork` (reads `vfsMeta` sidecars, no network). Stream-only — a non-mount target exits 1. Covered by `ConfigSelfTest` AC-CLI11. |
 | `synctray profiles` | List every profile: name, shortId, mode, `enabled=`, `remote=` — no secrets. (`profile list` is an alias.) |
 | `synctray profile show <name\|shortId>` | Print one profile's FULL config as pretty, sorted-key JSON — the same shape as its `.profile.json`, so an agent can `show` → edit → `profile create`/`profile set` round-trip. No secrets (credentials live in `rclone.conf`). |
-| `synctray logs <name\|shortId> [--follow]` | Print (or `tail -f`) that profile's sync log. |
+| `synctray logs <name\|shortId> [--follow]` | Print (or `tail -f`) that profile's sync log. A Stream profile's log is capped, so lines from before its last rotation are in `{log}.1` (see "Log files" under Debugging). |
 | `synctray test-remote <name\|shortId>` | Probe one profile's remote with the same path-scoped `rclone lsjson --stat <remote>:<path>` probe `doctor` uses (never `lsd`) under a hard timeout; prints `reachable: <remote>` (with ` (path not found)` appended, still exit 0, when the remote answered but the path doesn't exist) or the real rclone stderr (ERROR/CRITICAL preferred over a NOTICE line). |
 | `synctray listremotes` | `rclone listremotes`, passthrough. |
 | `synctray remote folders <remote>[:path] [--json]` | List a remote's folders exactly as the profile editor's folder chooser and the setup wizard show them — same `rclone lsf --dirs-only` arguments (`RcloneConfigService.folderListingArguments`, including the remote's `no_check_certificate`) and the same parser (`parseDirectoryListing`), so names with spaces come out verbatim. Needs no profile. `--json` prints a JSON array, which makes leading/trailing spaces visible. Covered by `ConfigSelfTest` AC-CLI12 (and AC-RF1 for the parser). |
@@ -1675,8 +1675,9 @@ Background work (process execution, file I/O) happens on dispatch queues with re
 LogWatcher uses FSEvents as primary mechanism with polling fallback:
 
 1. **FSEvents**: Low-latency file change detection via `DispatchSource.makeFileSystemObjectSource`
-2. **Polling fallback**: Timer-based check every 2.5-5 seconds catches missed events
+2. **Polling fallback**: Timer-based check every 2.5-5 seconds catches missed events (`LogWatcher.pollAction`, pure: growth, a truncation, or a replaced file)
 3. **Inode tracking**: Detects file replacement (atomic writes) and reopens file handle
+4. **Truncation**: a log that shrank was truncated in place (`LogRotation`) and is read again from offset 0, which then holds only new lines (see "Log files" under Debugging)
 
 ### Centralized Log Pattern Matching
 
@@ -1969,6 +1970,55 @@ tail -f ~/.local/log/synctray-sync-{shortId}.log
 cat ~/.config/synctray/profiles/{shortId}.json
 ```
 
+### Log files
+
+Each profile has two logs in `~/.local/log` (0700):
+
+- `synctray-sync-{shortId}.log` (`SyncProfile.logPath`), the profile's log: the script's own
+  lines plus rclone's JSON output. `LogWatcher` tails it; the CLI's `logs`/`status`,
+  `readLastError` and diagnostic reports read it.
+- `synctray-launchd-{shortId}.log` (`SyncProfile.launchdLogPath`), launchd's
+  StandardOutPath/StandardErrorPath: whatever the script itself prints, such as an invalid
+  config or a failed schedule check from before rclone starts. A scheduled Two-Way / One-Way
+  run's rclone output is also copied there through `tee`. **A Stream mount's is not**: the
+  script appends it straight to the sync log (`"${RCLONE_CMD[@]}" >> "$LOG_FILE" 2>&1`, mount
+  only), written once. A mount's rclone runs for weeks, and the `tee` copy had made the
+  launchd log a second full copy of a log that never stopped growing (627 MB each for one
+  Drive mount after two months, mostly `vfs cache: cleaned` lines).
+
+**Stream logs are capped (`LogRotation` in `LogWatcher.swift`).** Past `LogRotation.maxBytes`
+(10 MiB), a log's last `LogRotation.keepBytes` (5 MiB, from its first whole line) go to
+`{log}.1` (0600, replaced each time) and the log is truncated to zero **in place**. The app
+caps both of every Stream profile's logs at launch and on the 5-minute heartbeat
+(`SyncManager.capStreamLogs`, off the main actor). The script caps the sync log at each mount
+start, before the attempt writes its first line (`cap_log`, which interpolates the Swift
+numbers), so a mount that runs while the app is closed is capped from its next start. Rules a
+change here must keep:
+- **Truncate in place; never rename, delete or rewrite atomically.** rclone and launchd keep
+  the file open for the mount's whole life, and a replaced file would leave them writing into
+  an unlinked inode. Every writer of a Stream log appends (bash `>>`, launchd's
+  StandardOutPath, the script's Python `'a'`), so each carries on at the new end with no hole.
+- **Cut to zero, never to a retained tail.** `LogWatcher` reads a log that shrank from offset
+  0 (`handleFileChange`, and the poll fallback's `.readTruncated`; the poll used to act on
+  growth only, so a truncation the file events missed went unread until the log grew past the
+  old offset), so lines left in the file would be handed over again: repeated file changes,
+  notifications and stale states. The tail goes to `{log}.1` instead. The lines written in
+  the microseconds between reading the tail and truncating are lost; that is the price of
+  never replaying any.
+- **Stream profiles only.** A Two-Way / One-Way log can be written through a handle opened
+  without O_APPEND (auto-fix's rclone writes through one positioned at the end once), which an
+  in-place truncation would leave writing past the new end, behind a hole of NUL bytes. Those
+  logs still grow without a cap, per run rather than continuously.
+
+A mount started by an older script keeps writing the duplicate launchd copy until its next
+remount; the app's cap keeps that copy bounded meanwhile. After a rotation the history from
+before the cut is in `{log}.1` (`synctray logs` prints only the live log). Covered by
+`ConfigSelfTest` AC-LOG1 (written once: the script's own run step with a stand-in rclone, a
+pre-rclone error still reaching stdout, the plist's log path unchanged), AC-LOG2 (the cap:
+in-place truncation under an appending writer, missing and symlinked logs left alone, the
+script's mount-start cap, the app's wiring) and AC-LOG3 (`LogWatcher` across a rotation: no
+replayed or missed lines, and the poll decision).
+
 ### rclone bisync Cache
 rclone bisync maintains state in:
 ```
@@ -2197,7 +2247,9 @@ collecting never sends, a retry after a failed send never re-sends).
 | `~/.config/synctray/profiles/{shortId}.resync-pending.consumed` | Two-Way (bisync) profiles only — per-token record of which bisync session(s) have already run their one-time resync for the current `.resync-pending` token; deleted together with the marker once every required session (primary, and the fallback's own session on a full remote swap) has consumed it |
 | `~/.local/bin/synctray-sync.sh` | Shared sync script (all profiles). Debug builds use `~/.local/bin/synctray-dev/synctray-sync.sh` instead |
 | `~/Library/LaunchAgents/com.synctray.sync.{shortId}.plist` | launchd schedule |
-| `~/.local/log/synctray-sync-{shortId}.log` | Sync logs. `~/.local/log` and `~/.config/synctray/profiles/` are created owner-only (0700) — the logs name every synced file, the profile JSON names remotes, local paths and extra rclone flags — and a directory an earlier version left 0755 is tightened at launch (`SyncSetupService.tightenPrivateDirectoriesIfLoose`). Covered by `ConfigSelfTest` AC-SEC5. |
+| `~/.local/log/synctray-sync-{shortId}.log` | Sync logs (a Stream profile's is capped at 10 MiB, see "Log files" under Debugging). `~/.local/log` and `~/.config/synctray/profiles/` are created owner-only (0700) — the logs name every synced file, the profile JSON names remotes, local paths and extra rclone flags — and a directory an earlier version left 0755 is tightened at launch (`SyncSetupService.tightenPrivateDirectoriesIfLoose`). Covered by `ConfigSelfTest` AC-SEC5. |
+| `~/.local/log/synctray-launchd-{shortId}.log` | launchd's StandardOutPath/StandardErrorPath (`SyncProfile.launchdLogPath`): what the script itself prints. A Stream mount's rclone output is not copied here (see "Log files" under Debugging) |
+| `~/.local/log/synctray-{sync,launchd}-{shortId}.log.1` | Stream profiles only: the last 5 MiB of a log as it was at its latest rotation (`LogRotation`, 0600, replaced each time) |
 | `/tmp/synctray-sync-{shortId}.lock` | Lock file (prevents concurrent syncs) |
 | `~/.local/state/synctray/rc/{rcPort}.auth` | Mount mode only — 0600 secret for the streaming mount's rclone RC API. Generated by the sync script, passed to rclone as `RCLONE_RC_USER`/`RCLONE_RC_PASS` (env, never argv), read by `VFSCacheService.rcRequest` for HTTP Basic auth. The RC API never runs `--rc-no-auth` (any local process, or a web page via a cross-origin form POST, could otherwise drive it). It binds and is dialled on `127.0.0.1` only, never `localhost` — `localhost` also resolves to `::1`, which another local user could bind to receive the secret — and `VFSCacheService.resolvedCacheDirectory` ignores an RC-reported cache path outside `{vfsCachePath}/vfs`. Covered by `ConfigSelfTest` AC-SEC2. |
 | `$(getconf DARWIN_USER_TEMP_DIR)synctray-mount-{shortId}.mode` | Mount mode only — the currently active `MountMode` token (`streaming`/`cache-only-manual`/`cache-only-pending`/`cache-only-offline`), rewritten on every mount start. Lives in the per-user temp dir (`/var/folders/…/T/`, owner-only 0700, cleared at boot; `SyncProfile.privateTempDirectory`), **never** the shared `/tmp`: the script writes it with `echo >`, which follows a symlink another local user could plant at a predictable `/tmp` name (CWE-59). A derived config still naming the old `/tmp` path is rewritten at launch (`SyncSetupService.refreshMountModePathIfChanged`). Covered by `ConfigSelfTest` AC-SEC4. |

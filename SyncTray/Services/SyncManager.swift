@@ -566,6 +566,7 @@ final class SyncManager: ObservableObject {
         setupTelemetryOptInObserver()
         startSessionHeartbeat()
         refreshCacheOnlyExcludeLists()
+        capStreamLogs()
         startMountStateMonitor()
         startMountProgressMonitor()
         startPrimaryRecoveryMonitor()
@@ -5896,6 +5897,7 @@ final class SyncManager: ObservableObject {
                 self.recordProfileHeartbeatTelemetry()
                 self.probeMountReadHealth()
                 self.refreshCacheOnlyExcludeLists()
+                self.capStreamLogs()
             }
         }
         heartbeatTimer = timer
@@ -6107,6 +6109,40 @@ final class SyncManager: ObservableObject {
                 await MainActor.run { _ = self?.cacheOnlyListWritesInFlight.remove(captured.id) }
             }
         }
+    }
+
+    /// Keep both of every Stream profile's logs capped while its mount runs (`LogRotation`):
+    /// the sync log rclone writes for the mount's whole life, and the launchd log, which held a
+    /// second full copy of it until the script stopped teeing a mount's output (a mount started
+    /// by an older script still writes that copy until its next remount). Runs at launch and on
+    /// the 5-minute heartbeat, off the main actor. The script also caps the sync log at each
+    /// mount start, so a mount that runs while the app is closed is capped from its next start.
+    /// Every Stream profile, enabled or not, since a disabled one can still have a large log.
+    /// NOT gated on telemetry: it bounds disk use, it isn't a signal.
+    private func capStreamLogs() {
+        let paths = Self.streamLogPaths(profileStore.profiles)
+        guard !paths.isEmpty else { return }
+        Task.detached(priority: .utility) {
+            for path in paths {
+                switch LogRotation.capIfNeeded(path) {
+                case .rotated(let kept):
+                    SyncTraySettings.debugLog("Capped \((path as NSString).lastPathComponent): its last \(kept) bytes are in .1")
+                case .failed(let reason):
+                    SyncTraySettings.debugLog("Could not cap \((path as NSString).lastPathComponent): \(reason)")
+                case .notAFile, .underCap:
+                    break
+                }
+            }
+        }
+    }
+
+    /// Pure: the logs `capStreamLogs` caps, which are both logs of every Stream profile and
+    /// never a Two-Way / One-Way profile's. Those can be written through a handle opened
+    /// without O_APPEND (auto-fix's rclone writes through one positioned at the end once), and
+    /// an in-place truncation would leave such a writer going on past the new end of the
+    /// file, behind a hole of NUL bytes.
+    nonisolated static func streamLogPaths(_ profiles: [SyncProfile]) -> [String] {
+        profiles.filter(\.isMountMode).flatMap { [$0.logPath, $0.launchdLogPath] }
     }
 
     /// Write one profile's list, logging (never throwing) on failure — a failed walk has

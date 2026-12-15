@@ -4655,10 +4655,10 @@ struct ProfileDetailView: View {
         // SyncManager uses lock file detection which is more reliable than pgrep.
         //
         // Never delete the log here: `profile.logPath` is the profile's MAIN log, shared
-        // with scheduled syncs and a live mount's `tee -a`. Unlinking it while a writer
-        // holds it open sends every later line to an orphaned inode — a Stream mount's
-        // `tee` lives as long as the mount, so its log went blank from the moment the
-        // settings page was opened until the next remount.
+        // with scheduled syncs and a live mount's rclone, which appends to it directly.
+        // Unlinking it while a writer holds it open sends every later line to an orphaned
+        // inode — a Stream mount's rclone keeps it open as long as the mount, so its log
+        // went blank from the moment the settings page was opened until the next remount.
         guard syncManager.state(for: profile.id) == .syncing else { return }
 
         // Resume showing the output panel for the initial sync

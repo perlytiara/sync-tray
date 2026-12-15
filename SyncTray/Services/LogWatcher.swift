@@ -191,24 +191,55 @@ final class LogWatcher {
         timer.resume()
     }
 
+    /// What one poll does about the log's current size and inode.
+    enum PollAction: Equatable {
+        /// The path names another file now (an atomic write replaced it): reopen it.
+        case reopen
+        /// The file shrank: it was truncated in place (`LogRotation` caps a Stream profile's
+        /// log this way). `handleFileChange` reads it from its start, which holds only lines
+        /// written after the cut.
+        case readTruncated
+        /// The file grew by this many bytes that no file event delivered.
+        case readMissed(UInt64)
+        /// Nothing new.
+        case nothingNew
+    }
+
+    /// Pure: the poll's decision (`ConfigSelfTest` AC-LOG3). A truncation used to be ignored
+    /// here (only growth was), so one the file events missed went unread until the log grew
+    /// past the old offset again, up to `LogRotation.maxBytes` later.
+    static func pollAction(
+        currentSize: UInt64, currentInode: UInt64, lastReadPosition: UInt64, lastKnownInode: UInt64
+    ) -> PollAction {
+        if lastKnownInode != 0 && currentInode != lastKnownInode { return .reopen }
+        if currentSize < lastReadPosition { return .readTruncated }
+        if currentSize > lastReadPosition { return .readMissed(currentSize - lastReadPosition) }
+        return .nothingNew
+    }
+
     private func pollForChanges() {
         do {
             let attributes = try FileManager.default.attributesOfItem(atPath: logPath)
             let currentSize = attributes[.size] as? UInt64 ?? 0
             let currentInode = (attributes[.systemFileNumber] as? NSNumber)?.uint64Value ?? 0
 
-            // Detect file replacement (inode changed) - atomic writes create new files
-            if lastKnownInode != 0 && currentInode != lastKnownInode {
+            switch Self.pollAction(
+                currentSize: currentSize, currentInode: currentInode,
+                lastReadPosition: lastReadPosition, lastKnownInode: lastKnownInode
+            ) {
+            case .reopen:
+                // Detect file replacement (inode changed) - atomic writes create new files
                 SyncTraySettings.debugLog("LogWatcher: Polling detected file replacement (inode changed from \(lastKnownInode) to \(currentInode))")
                 DispatchQueue.main.async { [weak self] in
                     self?.reopenFile()
                 }
-                return
-            }
-
-            if currentSize > lastReadPosition {
+            case .readTruncated:
+                SyncTraySettings.debugLog("LogWatcher: Polling detected truncation (\(lastReadPosition) -> \(currentSize) bytes)")
+                DispatchQueue.main.async { [weak self] in
+                    self?.handleFileChange()
+                }
+            case .readMissed(let missedBytes):
                 // Missed content - read it
-                let missedBytes = currentSize - lastReadPosition
                 SyncTraySettings.debugLog("LogWatcher: Polling detected \(missedBytes) missed bytes")
                 let name = self.profileName
                 DispatchQueue.main.async { [weak self] in
@@ -219,6 +250,8 @@ final class LogWatcher {
                         missedBytes: missedBytes
                     )
                 }
+            case .nothingNew:
+                break
             }
         } catch {
             // File may have been deleted - trigger recovery
@@ -338,5 +371,107 @@ final class LogWatcher {
 
     deinit {
         stopWatching()
+    }
+}
+
+// MARK: - Log rotation
+
+/// Caps a log file that long-lived processes keep appending to, without breaking those
+/// processes or the `LogWatcher` reading it (CLAUDE.md "Log files").
+///
+/// A Stream mount's rclone logs at INFO for as long as the mount is up, which can be weeks, so
+/// its log never stops growing by itself (a busy Drive mount wrote about 10 MB a day, mostly
+/// `vfs cache: cleaned` lines). Past `maxBytes`, `capIfNeeded` keeps the log's last
+/// `keepBytes`, from its first whole line, in `{log}.1` (replacing the previous one) and
+/// truncates the log to zero IN PLACE:
+/// - never renamed, deleted or rewritten atomically: rclone and launchd keep the file open for
+///   the mount's whole life and would carry on writing into an unlinked inode;
+/// - every writer of these logs appends (`>>`, launchd's StandardOutPath, Python's `'a'`), so
+///   each one carries on at the new end of the file instead of leaving a hole of NUL bytes;
+/// - cut to nothing, not to its tail: `LogWatcher` reads a file that shrank from offset 0, so
+///   whatever was left in it would be handled a second time as new lines (repeated file
+///   changes and notifications, stale states).
+/// Lines written between reading the tail and the truncation (microseconds) are lost, which
+/// is the price of never replaying any.
+///
+/// Synchronous file I/O, so call it off the main actor. The sync script does the same at each
+/// mount start (`cap_log` in `SyncSetupService.generateSyncScript`, which interpolates these
+/// numbers), and `SyncManager.capStreamLogs` at launch and on the 5-minute heartbeat.
+enum LogRotation {
+    /// A log is rotated once it is larger than this: 10 MiB.
+    static let maxBytes: UInt64 = 10 * 1024 * 1024
+    /// How much of the log's end a rotation keeps in `{log}.1`: 5 MiB.
+    static let keepBytes: UInt64 = 5 * 1024 * 1024
+
+    /// Where a rotation keeps the end of the log at `logPath`.
+    static func rotatedPath(for logPath: String) -> String {
+        logPath + ".1"
+    }
+
+    enum Outcome: Equatable {
+        /// No regular file at the path: missing, or a symlink, which is never followed.
+        case notAFile
+        /// At or under the cap, so left as it is.
+        case underCap
+        /// `keptBytes` went to `{log}.1` and the log was truncated to zero.
+        case rotated(keptBytes: Int)
+        /// The log could not be read or truncated and was left as it is, or it was truncated
+        /// but `{log}.1` could not be written.
+        case failed(String)
+    }
+
+    /// Rotate the log at `logPath` when it is larger than `maxBytes` (see the type's notes).
+    @discardableResult
+    static func capIfNeeded(
+        _ logPath: String,
+        maxBytes: UInt64 = LogRotation.maxBytes,
+        keepBytes: UInt64 = LogRotation.keepBytes
+    ) -> Outcome {
+        let fd = open(logPath, O_RDWR | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else {
+            let code = errno
+            return code == ENOENT || code == ELOOP ? .notAFile : .failed(String(cString: strerror(code)))
+        }
+        defer { close(fd) }
+
+        var info = stat()
+        guard fstat(fd, &info) == 0 else { return .failed(String(cString: strerror(errno))) }
+        guard (info.st_mode & S_IFMT) == S_IFREG else { return .notAFile }
+        let size = UInt64(info.st_size)
+        guard size > maxBytes else { return .underCap }
+
+        // The tail as it is now: read to the end of the file, which may have grown since fstat.
+        let start = size > keepBytes ? size - keepBytes : 0
+        guard lseek(fd, off_t(start), SEEK_SET) >= 0 else {
+            return .failed(String(cString: strerror(errno)))
+        }
+        var tail = Data()
+        var buffer = [UInt8](repeating: 0, count: 256 * 1024)
+        while true {
+            let count = read(fd, &buffer, buffer.count)
+            if count < 0 {
+                if errno == EINTR { continue }
+                return .failed(String(cString: strerror(errno)))
+            }
+            if count == 0 { break }
+            tail.append(buffer, count: count)
+        }
+        // Truncate right after the read, so the window in which a line can be lost stays tiny.
+        guard ftruncate(fd, 0) == 0 else { return .failed(String(cString: strerror(errno))) }
+
+        // Whole lines only: drop the part of a line the cut landed in.
+        if start > 0 {
+            if let newline = tail.firstIndex(of: 0x0A) {
+                tail = Data(tail[tail.index(after: newline)...])
+            } else {
+                tail = Data()
+            }
+        }
+        let rotated = rotatedPath(for: logPath)
+        guard FileManager.default.createFile(
+            atPath: rotated, contents: tail, attributes: [.posixPermissions: 0o600]) else {
+            return .failed("could not write \(rotated)")
+        }
+        return .rotated(keptBytes: tail.count)
     }
 }

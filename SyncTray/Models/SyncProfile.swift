@@ -194,6 +194,14 @@ struct SyncProfile: Identifiable, Codable, Equatable {
         "\(Self.logDirectory)/synctray-sync-\(shortId).log"
     }
 
+    /// launchd's StandardOutPath and StandardErrorPath for this profile's agent: whatever the
+    /// sync script itself prints. A Stream profile's rclone output never goes there (the script
+    /// appends it to `logPath` only); a scheduled Two-Way / One-Way run's still does, through
+    /// `tee`. Capped like `logPath` for Stream profiles (`LogRotation`).
+    var launchdLogPath: String {
+        "\(Self.logDirectory)/synctray-launchd-\(shortId).log"
+    }
+
     /// Durable attempt time, independent of launchd loads and profile reinstalls.
     var scheduleStatePath: String {
         "\(NSHomeDirectory())/.local/state/synctray/schedules/\(shortId).json"

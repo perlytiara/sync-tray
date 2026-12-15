@@ -1712,6 +1712,32 @@ extension SyncSetupService {
             if [[ $SCHEDULE_RESULT -eq 10 ]]; then exit 0; fi
             if [[ $SCHEDULE_RESULT -ne 0 ]]; then exit 1; fi
 
+            # LOG CAP (Stream profiles). A mount's rclone logs at INFO for as long as the mount
+            # is up, so its log never stops growing by itself. At each mount start, before this
+            # attempt writes its first line, a log past \(LogRotation.maxBytes) bytes keeps its
+            # last \(LogRotation.keepBytes) bytes (from the first whole line) in "$LOG_FILE.1"
+            # and is truncated IN PLACE: never moved or replaced, because every writer appends
+            # and carries on at the new end, and the app's LogWatcher reads a log that shrank
+            # from its start, which then holds only new lines, so nothing is handled twice. The
+            # app caps the same files every 5 minutes while the mount runs (`LogRotation`, the
+            # single source of these numbers).
+            cap_log() {
+                local size
+                [[ -f "$1" && ! -L "$1" ]] || return 0
+                size=$(stat -f %z "$1" 2>/dev/null) || return 0
+                [[ "$size" =~ ^[0-9]+$ ]] || return 0
+                (( size > \(LogRotation.maxBytes) )) || return 0
+                if ( set -o pipefail; umask 077; tail -c \(LogRotation.keepBytes) "$1" | tail -n +2 > "$1.1.tmp" ); then
+                    : > "$1"
+                    mv -f "$1.1.tmp" "$1.1"
+                else
+                    rm -f "$1.1.tmp"
+                fi
+            }
+            if [[ "$SYNC_MODE" == "mount" ]]; then
+                cap_log "$LOG_FILE"
+            fi
+
             ADDITIONAL_FLAGS=$(parse_json "additionalFlags" "")
             FILTER_FILE=$(parse_json "filterPath" "")
             SYNC_DIRECTION=$(parse_json "syncDirection" "localToRemote")
@@ -2774,9 +2800,18 @@ extension SyncSetupService {
             # Run sync command. Executed straight from the argv array — never `eval` — so a
             # path, remote or flag value containing quotes or shell metacharacters is
             # passed to rclone verbatim instead of being re-parsed as shell code.
-            "${RCLONE_CMD[@]}" 2>&1 | tee -a "$LOG_FILE"
-
-            EXIT_CODE=${PIPESTATUS[0]}
+            if [[ "$SYNC_MODE" == "mount" ]]; then
+                # A mount's output is written ONCE, appended straight to its log. No `tee`:
+                # this script's stdout is launchd's StandardOutPath
+                # (synctray-launchd-{shortId}.log), so `tee` kept a second full copy of a log
+                # that grows for as long as the mount is up. The launchd log keeps only what the
+                # script itself prints, such as its errors from before rclone starts.
+                "${RCLONE_CMD[@]}" >> "$LOG_FILE" 2>&1
+                EXIT_CODE=$?
+            else
+                "${RCLONE_CMD[@]}" 2>&1 | tee -a "$LOG_FILE"
+                EXIT_CODE=${PIPESTATUS[0]}
+            fi
 
             if [[ $EXIT_CODE -eq 0 ]]; then
                 if [[ "$SYNC_MODE" == "bisync" ]]; then
@@ -3001,8 +3036,7 @@ extension SyncSetupService {
     func generateLaunchdPlist(for profile: SyncProfile) -> String {
         let scriptPath = SyncProfile.sharedScriptPath
         let configPath = profile.configPath
-        let logDir = (profile.logPath as NSString).deletingLastPathComponent
-        let launchdLogPath = logDir + "/synctray-launchd-\(profile.shortId).log"
+        let launchdLogPath = profile.launchdLogPath
         // Keep the selected connection when launchd starts the mount outside the app.
         let configEnvironment = ProcessInfo.processInfo.environment["RCLONE_CONFIG"].map { path in
             let escaped = path.replacingOccurrences(of: "&", with: "&amp;")
